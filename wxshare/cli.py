@@ -1,4 +1,4 @@
-"""Command-line interface for `wxshare`: init, install, doctor, uninstall, target, bots, unpack, dispatch."""
+"""Command-line interface for `wxshare`: init, install, doctor, update, uninstall, target, bots, unpack, dispatch."""
 
 from __future__ import annotations
 
@@ -43,6 +43,11 @@ from wxshare.unpack import (
     _ensure_dir_0700,
     _write_bytes_0600,
     unpack_shared_input,
+)
+from wxshare.updater import (
+    UpdaterError,
+    check_for_updates,
+    run_update,
 )
 
 
@@ -284,6 +289,106 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     print(f"  [{'OK' if inbox['ok'] else 'FAIL'}] Inbox dir:   {inbox['path']} ({inbox_desc})")
 
     return 0 if report["healthy"] else 1
+
+
+def cmd_update(args: argparse.Namespace) -> int:
+    try:
+        if args.config:
+            load_config(args.config)
+        if args.check:
+            result = check_for_updates(ref=args.ref or None)
+        else:
+            result = run_update(
+                config_arg=args.config or "",
+                ref=args.ref or None,
+                no_post=bool(args.no_post),
+            )
+    except (ConfigError, UpdaterError, OSError) as exc:
+        if args.json:
+            err_payload: dict[str, Any] = {"ok": False, "error": str(exc)}
+            if isinstance(exc, UpdaterError) and exc.fallback_commands:
+                err_payload["fallback_commands"] = list(exc.fallback_commands)
+            print(json.dumps(err_payload, ensure_ascii=False), file=sys.stderr)
+        else:
+            print(f"wxshare update error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.check:
+        mode_detail = result["install_mode"]
+        if result["install_mode"] == "editable":
+            loc_parts = [result["source_dir"]]
+            if result.get("local_branch"):
+                loc_parts.append(f"branch {result['local_branch']}")
+            if result.get("local_commit"):
+                loc_parts.append(f"HEAD {result['local_commit'][:12]}")
+            mode_detail = f"editable ({', '.join(loc_parts)})"
+        elif result.get("local_commit"):
+            mode_detail = f"packaged (commit {result['local_commit'][:12]})"
+
+        print("wxshare update --check:")
+        print(f"  Install mode:      {mode_detail}")
+        print(f"  Installed version: {result['installed_version']}")
+        if result["remote_source"] == "github_release":
+            print(f"  Latest release:    {result['latest_tag']} ({result['remote_url']})")
+            if result["update_available"]:
+                print(
+                    f"  Status:            Update available "
+                    f"({result['installed_version']} -> {result['latest_version']}). "
+                    "Run `wxshare update` to upgrade."
+                )
+            else:
+                print(f"  Status:            Up to date ({result['installed_version']}).")
+        else:
+            short_remote = (result.get("remote_commit") or "")[:12]
+            ref_name = result.get("ref") or "main"
+            print(f"  Remote commit:     {short_remote} ({ref_name})")
+            if result["update_available"] is True:
+                short_local = (result.get("local_commit") or "unknown")[:12]
+                print(
+                    f"  Status:            Update available ({short_local} -> {short_remote}). "
+                    "Run `wxshare update` to upgrade."
+                )
+            elif result["update_available"] is False:
+                print(f"  Status:            Up to date ({short_remote}).")
+            else:
+                print(
+                    f"  Status:            Remote {ref_name} HEAD is {short_remote} "
+                    "(local commit SHA unavailable; run `wxshare update` to sync)."
+                )
+        return 0
+
+    if result["action"] == "fetch_ref":
+        print(f"Fetched origin tags/refs for editable checkout: {result['source_dir']}")
+        if result.get("guidance"):
+            print(f"Guidance:    {result['guidance']}")
+        return 0
+
+    ver_summary = (
+        f"{result['previous_version']} -> {result['current_version']}"
+        if result["previous_version"] != result["current_version"]
+        else str(result["current_version"])
+    )
+    print(f"Updated wxshare ({result['install_mode']}): {ver_summary}")
+    post = result["post_update"]
+    if post["skipped"]:
+        print(f"Post-update: skipped ({post['reason']})")
+    else:
+        if post["app_reinstalled"]:
+            print(f"App bundle:  rebuilt & re-registered {post['app_path']}")
+        else:
+            print(f"App bundle:  skipped ({post['app_path']} not installed)")
+        if post["doctor_ran"]:
+            doc_word = (
+                "HEALTHY"
+                if post["doctor_healthy"]
+                else "ATTENTION NEEDED (run `wxshare doctor`)"
+            )
+            print(f"Doctor:      {doc_word}")
+    return 0
 
 
 def cmd_uninstall(args: argparse.Namespace) -> int:
@@ -819,6 +924,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--config", default="", help="Override config.toml path.")
     p_doc.add_argument("--json", action="store_true", help="Emit JSON report.")
 
+    # update
+    p_upd = sub.add_parser(
+        "update",
+        help="Check for updates or upgrade wxshare (git pull --ff-only / uv tool install --force) and sync Share Extension.",
+    )
+    p_upd.add_argument("--check", action="store_true", help="Query GitHub for latest release/commit without modifying anything.")
+    p_upd.add_argument("--ref", default="", help="Optional git tag or branch to check/install (e.g. v0.2.0 or main).")
+    p_upd.add_argument("--no-post", action="store_true", help="Skip post-update Share Extension rebuild and doctor check.")
+    p_upd.add_argument("--config", default="", help="Override config.toml path (read-only).")
+    p_upd.add_argument("--json", action="store_true", help="Emit JSON output.")
+
     # uninstall
     p_uninst = sub.add_parser(
         "uninstall",
@@ -958,6 +1074,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_install(args)
     if args.cmd in ("doctor", "status"):
         return cmd_doctor(args)
+    if args.cmd == "update":
+        return cmd_update(args)
     if args.cmd == "uninstall":
         return cmd_uninstall(args)
     if args.cmd == "target":

@@ -119,16 +119,24 @@ wxshare target remove my-agent
 
 ---
 
-## 常用 CLI 命令与干净卸载
+## 常用 CLI 命令、一键更新与干净卸载
 
 ```sh
 wxshare init [--yes] [--force]                    # 生成 ~/.config/wxshare/config.toml 与 0700 收件目录
 wxshare install [--dest <path>] [--no-register]   # 编译双架构 .app + SendToOrca.appex 并完成沙盒签名注册
 wxshare doctor [--json]                           # 全面体检：macOS、Xcode CLT、目标发现、签名、pluginkit 与目录权限
+wxshare update [--check] [--ref <tag|branch>]     # 检查新版本或一键升级（git pull / uv tool）并重编译同步扩展
 wxshare target <list|add|remove|set-default> ...  # 管理 Orca、CLI Agent 与剪贴板收件箱目标
 wxshare unpack <file.zip|file...> [--json]        # 安全解包转发载荷并提取正文与链接摘要
 wxshare dispatch --inbox-dir <dir> [--target <s>] # 生成防注入 _handoff.md 并投递（支持 --new-chat、--dry-run）
 wxshare uninstall [--purge-data] [--yes]          # 注销 .appex、校验 Bundle ID 后移除 .app 及可选本地配置状态
+```
+
+一键自更新（自动识别开发仓 `git pull --ff-only` 与独立安装 `uv tool install --force`，绝不改动 `~/.config/wxshare/` 与 `~/.local/share/wxshare/`；若已安装 `OrcaWeChatShare.app` 会自动重编译、重签名并刷新 `pluginkit`，传 `--no-post` 可跳过）：
+
+```sh
+wxshare update --check
+wxshare update
 ```
 
 干净卸载：

@@ -119,16 +119,24 @@ Configuration precedence: **CLI flags** > **`WXSHARE_*` env vars** (`WXSHARE_CON
 
 ---
 
-## CLI Reference & Clean Uninstall
+## CLI Reference, Self-Update & Clean Uninstall
 
 ```sh
 wxshare init [--yes] [--force]                    # Create ~/.config/wxshare/config.toml & 0700 inbox
 wxshare install [--dest <path>] [--no-register]   # Compile universal .app + SendToOrca.appex & codesign
 wxshare doctor [--json]                           # Check macOS, Xcode CLT, targets, codesign & inbox (Orca optional)
+wxshare update [--check] [--ref <tag|branch>]     # Check or upgrade CLI (git pull / uv tool) & re-sync .appex
 wxshare target <list|add|remove|set-default> ...  # Manage Orca, CLI command, and inbox targets
 wxshare unpack <file.zip|file...> [--json]        # Safely unpack payload into inbox_dir and extract URLs/transcripts
 wxshare dispatch --inbox-dir <dir> [--target <s>] # Write hardened _handoff.md and dispatch (--new-chat, --dry-run)
 wxshare uninstall [--purge-data] [--yes]          # Unregister .appex, verify bundle ID, remove .app & optional state
+```
+
+One-command self-update (auto-detects editable `git pull --ff-only` vs `uv tool install --force`, leaves `~/.config/wxshare/` and `~/.local/share/wxshare/` untouched, and rebuilds `OrcaWeChatShare.app` if installed unless `--no-post` is passed):
+
+```sh
+wxshare update --check
+wxshare update
 ```
 
 Clean uninstall:

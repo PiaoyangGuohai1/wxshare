@@ -1,6 +1,6 @@
 ---
 name: wxshare
-description: Manage the macOS WeChat Share Extension (`SendToOrca.appex`) with the `wxshare` CLI and handle incoming WeChat share bundles (`mac_share_*/_handoff.md`). Use when installing, diagnosing, configuring, or uninstalling `wxshare` / `OrcaWeChatShare.app`, managing multi-agent share targets (`orca`, `command` presets like Claude Code/Codex/Antigravity/Gemini/OpenCode, or `inbox` clipboard), or reading unpacked WeChat transcripts, links, and attachments.
+description: Manage the macOS WeChat Share Extension (`SendToOrca.appex`) with the `wxshare` CLI and handle incoming WeChat share bundles (`mac_share_*/_handoff.md`). Use when installing, updating, diagnosing, configuring, or uninstalling `wxshare` / `OrcaWeChatShare.app`, managing multi-agent share targets (`orca`, `command` presets like Claude Code/Codex/Antigravity/Gemini/OpenCode, or `inbox` clipboard), or reading unpacked WeChat transcripts, links, and attachments.
 ---
 
 # wxshare (Lean CLI + Thin Skill)
@@ -32,6 +32,7 @@ wxshare target add <slug> --kind <orca|command|inbox> --display "<Label>" [--pre
 wxshare target remove <slug>                      # Remove target from config.toml
 wxshare target set-default <slug>                 # Set default target in config.toml & prefs.json
 wxshare doctor [--json]                           # Verify macOS, Xcode CLT, targets, codesign & inbox (Orca optional)
+wxshare update [--check] [--ref <tag|branch>] [--no-post] [--json] # Check GitHub or self-update CLI + installed .appex
 wxshare unpack <archive.zip|file...> [--cleanup-source] [--json]
 wxshare dispatch --inbox-dir <dir> [--target <slug>] [--note "<text>"] [--new-chat] [--max-idle-hours 6.0] [--dry-run] [--json]
 wxshare uninstall [--purge-data] [--yes]          # Unregister .appex, verify bundle ID, remove .app
