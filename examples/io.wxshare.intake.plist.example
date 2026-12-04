@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Zero-idle-RAM macOS LaunchAgent for automatic mobile drop-folder intake (WatchPaths).
+  macOS launchd does NOT expand ~ inside plist files; replace /Users/yourname with your home path.
+
+  1. Create the iCloud Drive (or Syncthing / Baidu Netdisk) drop folder:
+     mkdir -p "$HOME/Library/Mobile Documents/com~apple~CloudDocs/WeChatDrops"
+
+  2. Copy, customize, validate, and load this plist:
+     sed "s|/Users/yourname|$HOME|g" examples/io.wxshare.intake.plist.example \
+       > "$HOME/Library/LaunchAgents/io.wxshare.intake.plist"
+     plutil -lint "$HOME/Library/LaunchAgents/io.wxshare.intake.plist"
+     launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/io.wxshare.intake.plist"
+
+  3. Optional auto-dispatch:
+     Append arguments for dispatch, target, and assistant slug to ProgramArguments if you want
+     every newly unpacked mobile drop sent straight to an AI target automatically.
+
+  4. Unload and remove anytime:
+     launchctl bootout "gui/$(id -u)/io.wxshare.intake"
+     rm -f "$HOME/Library/LaunchAgents/io.wxshare.intake.plist"
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>io.wxshare.intake</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/yourname/.local/bin/wxshare</string>
+        <string>intake</string>
+        <string>/Users/yourname/Library/Mobile Documents/com~apple~CloudDocs/WeChatDrops</string>
+    </array>
+
+    <key>WatchPaths</key>
+    <array>
+        <string>/Users/yourname/Library/Mobile Documents/com~apple~CloudDocs/WeChatDrops</string>
+    </array>
+
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/yourname/.local/share/wxshare/intake.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/yourname/.local/share/wxshare/intake.log</string>
+</dict>
+</plist>
