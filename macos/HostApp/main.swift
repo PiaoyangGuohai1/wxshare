@@ -30,6 +30,7 @@ struct UnpackSummary: Decodable {
     let transcript_files: [String]
     let transcript_line_count: Int
     let wechat_article_urls: [String]
+    let xiaohongshu_urls: [String]?
     let other_urls: [String]
     let attachment_paths: [String]
     let attachments: [AttachmentEntry]?
@@ -731,21 +732,24 @@ final class QuickSendController: NSObject, NSWindowDelegate {
         titleLabel.toolTip = summary.title
 
         let attachmentCount = summary.attachments?.count ?? summary.attachment_paths.count
+        let xhsCount = summary.xiaohongshu_urls?.count ?? 0
         let statsText: String
         if L10n.isChinese {
             let tDesc = summary.transcript_files.isEmpty
                 ? "0 份聊天记录"
                 : "\(summary.transcript_files.count) 份文本（\(summary.transcript_line_count) 行）"
             let wxDesc = "\(summary.wechat_article_urls.count) 篇公众号链接"
+            let xhsDesc = xhsCount == 0 ? "" : " · \(xhsCount) 条小红书链接"
             let othDesc = summary.other_urls.isEmpty ? "" : " · \(summary.other_urls.count) 条其他链接"
-            statsText = "\(tDesc) · \(wxDesc)\(othDesc) · \(attachmentCount) 个附件"
+            statsText = "\(tDesc) · \(wxDesc)\(xhsDesc)\(othDesc) · \(attachmentCount) 个附件"
         } else {
             let tDesc = summary.transcript_files.isEmpty
                 ? "0 transcripts"
                 : "\(summary.transcript_files.count) transcript(s) (\(summary.transcript_line_count) lines)"
             let wxDesc = "\(summary.wechat_article_urls.count) WeChat URL(s)"
+            let xhsDesc = xhsCount == 0 ? "" : " · \(xhsCount) XHS URL(s)"
             let othDesc = summary.other_urls.isEmpty ? "" : " · \(summary.other_urls.count) other URL(s)"
-            statsText = "\(tDesc) · \(wxDesc)\(othDesc) · \(attachmentCount) attachment(s)"
+            statsText = "\(tDesc) · \(wxDesc)\(xhsDesc)\(othDesc) · \(attachmentCount) attachment(s)"
         }
 
         let statsLabel = NSTextField(labelWithString: statsText)

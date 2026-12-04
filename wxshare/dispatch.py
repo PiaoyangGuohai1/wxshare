@@ -10,7 +10,7 @@ import shlex
 import shutil
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,7 @@ from wxshare.config import (
 )
 from wxshare.unpack import (
     _write_bytes_0600,
+    classify_urls_from_text,
     format_human_size,
     scan_inbox_dir,
 )
@@ -60,6 +61,8 @@ _KNOWN_TEMPLATE_KEYS = frozenset(
         "summary_stats",
         "wechat_urls",
         "wechat_urls_section",
+        "xiaohongshu_urls",
+        "xiaohongshu_urls_section",
         "handoff_path",
         "manifest",
         "inbox_dir",
@@ -153,20 +156,74 @@ def load_or_scan_summary(inbox_dir: Path) -> dict[str, Any]:
     return scan_inbox_dir(resolved)
 
 
+def detect_companion_tools(
+    *,
+    home: Path | None = None,
+    which: Any = None,
+) -> dict[str, str | None]:
+    """Detect locally installed `wxkit` and `xhskit` binaries via `shutil.which` or `~/.local/bin`."""
+    which_fn = shutil.which if which is None else which
+    eff_home = (home if home is not None else Path.home()).expanduser()
+    detected: dict[str, str | None] = {}
+    for tool_name in ("wxkit", "xhskit"):
+        found = which_fn(tool_name)
+        if found:
+            detected[tool_name] = str(found)
+            continue
+        fallback_bin = eff_home / ".local" / "bin" / tool_name
+        if fallback_bin.is_file() and os.access(fallback_bin, os.X_OK):
+            detected[tool_name] = str(fallback_bin)
+        else:
+            detected[tool_name] = None
+    return detected
+
+
+def _build_companion_tool_hints(detected: Mapping[str, str | None]) -> list[str]:
+    hints: list[str] = []
+    if detected.get("wxkit"):
+        hints.append(
+            '- **WeChat Official Account articles (`mp.weixin.qq.com`)**: run `wxkit fetch "<url>" --save` '
+            "to extract clean Markdown and archive locally."
+        )
+    if detected.get("xhskit"):
+        hints.append(
+            '- **Xiaohongshu links (`xiaohongshu.com` / `xhslink.com`)**: run `xhskit fetch "<url>" --save` '
+            "immediately before `xsec_token` expires."
+        )
+        hints.append(
+            '- **Image cards / long screenshots**: run `xhskit ocr "<image_path>"` for local Vision OCR.'
+        )
+    return hints
+
+
+def _extract_classified_urls_from_summary(
+    summary: Mapping[str, Any],
+) -> tuple[list[str], list[str], list[str]]:
+    wechat_urls = list(summary.get("wechat_article_urls") or [])
+    raw_other = list(summary.get("other_urls") or [])
+    if "xiaohongshu_urls" in summary:
+        return wechat_urls, list(summary.get("xiaohongshu_urls") or []), raw_other
+    if not raw_other:
+        return wechat_urls, [], []
+    _, xhs_urls, filtered_other = classify_urls_from_text("\n".join(raw_other))
+    return wechat_urls, xhs_urls, filtered_other
+
+
 def render_handoff_markdown(
     summary: dict[str, Any],
     *,
     note: str = "",
     prompt_template: str = DEFAULT_PROMPT_TEMPLATE,
     inline_max_chars: int = INLINE_TRANSCRIPT_MAX_CHARS,
+    home: Path | None = None,
+    which: Any = None,
 ) -> str:
     """Render prompt-injection hardened `_handoff.md` content from an unpack summary."""
     owner_instruction = resolve_effective_instruction(
         note=note, prompt_template=prompt_template
     )
     inbox_dir = str(summary.get("inbox_dir") or "")
-    wechat_urls: list[str] = list(summary.get("wechat_article_urls") or [])
-    other_urls: list[str] = list(summary.get("other_urls") or [])
+    wechat_urls, xiaohongshu_urls, other_urls = _extract_classified_urls_from_summary(summary)
     transcript_files: list[str] = list(summary.get("transcript_files") or [])
     transcript_abs_paths: list[str] = list(summary.get("transcript_abs_paths") or [])
     attachments: list[dict[str, Any]] = list(summary.get("attachments") or [])
@@ -211,6 +268,16 @@ def render_handoff_markdown(
         lines.append("- (none)")
 
     lines.append("")
+    lines.append(
+        f"### Xiaohongshu Links (`xiaohongshu.com` / `xhslink.com`, {len(xiaohongshu_urls)})"
+    )
+    if xiaohongshu_urls:
+        for idx, u in enumerate(xiaohongshu_urls, start=1):
+            lines.append(f"{idx}. {u}")
+    else:
+        lines.append("- (none)")
+
+    lines.append("")
     lines.append(f"### Other URLs ({len(other_urls)})")
     if other_urls:
         for idx, u in enumerate(other_urls, start=1):
@@ -247,6 +314,14 @@ def render_handoff_markdown(
             )
     else:
         lines.append("- **Attachments**: (none)")
+
+    companion_hints = _build_companion_tool_hints(
+        detect_companion_tools(home=home, which=which)
+    )
+    if companion_hints:
+        lines.append("")
+        lines.append("### Local Companion Tool Hints")
+        lines.extend(companion_hints)
 
     lines.extend(
         [
@@ -300,13 +375,16 @@ def render_launch_prompt(
     inbox_dir = str(summary.get("inbox_dir") or handoff_path.parent)
     transcript_files: list[str] = list(summary.get("transcript_files") or [])
     transcript_lines = int(summary.get("transcript_line_count") or 0)
-    wechat_urls: list[str] = list(summary.get("wechat_article_urls") or [])
-    other_urls: list[str] = list(summary.get("other_urls") or [])
+    wechat_urls, xiaohongshu_urls, other_urls = _extract_classified_urls_from_summary(summary)
     attachment_count = len(summary.get("attachments") or summary.get("attachment_paths") or [])
 
+    xhs_stat_part = (
+        f"{len(xiaohongshu_urls)} Xiaohongshu URL(s), " if xiaohongshu_urls else ""
+    )
     summary_stats = (
         f"{len(transcript_files)} transcript file(s) ({transcript_lines} lines), "
         f"{len(wechat_urls)} mp.weixin.qq.com article URL(s), "
+        f"{xhs_stat_part}"
         f"{len(other_urls)} other URL(s), {attachment_count} attachment(s)."
     )
 
@@ -320,13 +398,32 @@ def render_launch_prompt(
         if len(wechat_urls) > len(shown_urls):
             wx_lines.append(f"(+{len(wechat_urls) - len(shown_urls)} more in handoff manifest)")
     wechat_urls_str = "\n".join(wx_lines)
-    wechat_urls_section = f"{wechat_urls_str}\n\n" if wechat_urls_str else ""
+
+    xhs_lines: list[str] = []
+    if xiaohongshu_urls:
+        shown_xhs = xiaohongshu_urls[:5]
+        xhs_lines.append("Extracted Xiaohongshu URLs:")
+        for idx, u in enumerate(shown_xhs, start=1):
+            clipped_u = u if len(u) <= 180 else (u[:179] + "…")
+            xhs_lines.append(f"{idx}. {clipped_u}")
+        if len(xiaohongshu_urls) > len(shown_xhs):
+            xhs_lines.append(f"(+{len(xiaohongshu_urls) - len(shown_xhs)} more in handoff manifest)")
+    xiaohongshu_urls_str = "\n".join(xhs_lines)
+    xiaohongshu_urls_section = f"{xiaohongshu_urls_str}\n\n" if xiaohongshu_urls_str else ""
 
     active_tpl = (
         prompt_template
         if _template_uses_known_placeholders(prompt_template)
         else DEFAULT_PROMPT_TEMPLATE
     )
+
+    combined_url_blocks = [b for b in (wechat_urls_str, xiaohongshu_urls_str) if b]
+    if "{xiaohongshu_urls" in active_tpl:
+        wechat_urls_section = f"{wechat_urls_str}\n\n" if wechat_urls_str else ""
+    else:
+        wechat_urls_section = (
+            "\n\n".join(combined_url_blocks) + "\n\n" if combined_url_blocks else ""
+        )
 
     values = {
         "bot_display": bot_target.display,
@@ -338,6 +435,8 @@ def render_launch_prompt(
         "summary_stats": summary_stats,
         "wechat_urls": wechat_urls_str,
         "wechat_urls_section": wechat_urls_section,
+        "xiaohongshu_urls": xiaohongshu_urls_str,
+        "xiaohongshu_urls_section": xiaohongshu_urls_section,
         "handoff_path": str(handoff_path),
         "manifest": str(handoff_path),
         "inbox_dir": inbox_dir,
@@ -1373,6 +1472,7 @@ def dispatch_to_orca(
         note=note,
         prompt_template=cfg.prompt_template,
         inline_max_chars=eff_inline_max,
+        home=eff_home,
     )
     handoff_path = resolved_dir / "_handoff.md"
     _write_bytes_0600(handoff_path, handoff_md.encode("utf-8"))

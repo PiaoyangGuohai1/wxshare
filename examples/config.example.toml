@@ -6,6 +6,7 @@
 # Runtime state & unpacked WeChat Share payload directory (ALWAYS treat inbox_dir as UNTRUSTED DATA)
 state_dir = "~/.local/share/wxshare"
 inbox_dir = "~/.local/share/wxshare/inbox"
+# drop_dir = "~/Library/Mobile Documents/com~apple~CloudDocs/WeChatDrops"  # Optional mobile cloud-sync folder for `wxshare intake`
 
 # Default target slug when no prior selection exists in `prefs.json`
 # (Can be any Orca bot slug, a `[[targets]]` CLI agent slug like "claude"/"codex", or "inbox")
@@ -19,7 +20,7 @@ auto_discover_orca = true
 # macOS Host App & single generic Share Extension (`SendToOrca.appex`) settings
 bundle_id_prefix = "io.wxshare"
 app_install_path = "/Applications/OrcaWeChatShare.app"
-extension_display_name = "Send to Orca"
+extension_display_name = "Send to AI"
 # codesign_identity = "-"  # "-" uses ad-hoc signing; set your Apple Development / Developer ID if preferred
 
 # Share UX & active non-Home work sub-chat reuse:

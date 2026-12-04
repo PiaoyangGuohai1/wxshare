@@ -15,7 +15,7 @@ from typing import Any
 
 DEFAULT_BUNDLE_ID_PREFIX = "io.wxshare"
 DEFAULT_EXTENSION_NAME = "SendToOrca"
-DEFAULT_EXTENSION_DISPLAY_NAME = "Send to Orca"
+DEFAULT_EXTENSION_DISPLAY_NAME = "Send to AI"
 DEFAULT_APP_INSTALL_PATH = Path("/Applications/OrcaWeChatShare.app")
 DEFAULT_ORCA_APP_PATH = Path("/Applications/Orca.app")
 DEFAULT_ORCA_BIN = Path("/Applications/Orca.app/Contents/Resources/bin/orca")
@@ -168,6 +168,7 @@ class WxshareConfig:
     config_dir: Path
     state_dir: Path
     inbox_dir: Path
+    drop_dir: Path | None = None
     bots_file: Path | None = None
     inline_bots: tuple[dict[str, Any], ...] = ()
     inline_targets: tuple[dict[str, Any], ...] = ()
@@ -264,6 +265,13 @@ def load_config(
         if raw_inbox_dir
         else (state_dir / "inbox")
     )
+
+    raw_drop_dir_env = env.get("WXSHARE_DROP_DIR", "").strip()
+    raw_drop_dir_toml = toml_data.get("drop_dir")
+    raw_drop_dir = raw_drop_dir_env if raw_drop_dir_env else raw_drop_dir_toml
+    drop_dir: Path | None = None
+    if raw_drop_dir is not None and str(raw_drop_dir).strip():
+        drop_dir = expand_user_path(str(raw_drop_dir).strip(), home=eff_home)
 
     raw_bots_file_env = env.get("WXSHARE_BOTS_FILE", "").strip()
     raw_bots_file_toml = toml_data.get("bots_file")
@@ -379,6 +387,7 @@ def load_config(
         config_dir=resolved_cfg_dir,
         state_dir=state_dir,
         inbox_dir=inbox_dir,
+        drop_dir=drop_dir,
         bots_file=bots_file,
         inline_bots=tuple(inline_bots_raw),
         inline_targets=tuple(inline_targets_raw),
@@ -497,6 +506,7 @@ def render_starter_config_toml(
 # Runtime state & unpacked WeChat Share payload directory (always treat inbox_dir as UNTRUSTED DATA)
 state_dir = "~/.local/share/wxshare"
 inbox_dir = {json.dumps(inbox_dir, ensure_ascii=False)}
+# drop_dir = "~/Library/Mobile Documents/com~apple~CloudDocs/WeChatDrops"  # Optional mobile cloud-sync folder for `wxshare intake`
 
 # Dynamic bot roster discovery (zero Swift recompilation when bots change)
 {bots_line}
@@ -530,6 +540,7 @@ max_idle_hours = {float(max_idle_hours)}
 _SCALAR_CONFIG_KEY_ORDER = (
     "state_dir",
     "inbox_dir",
+    "drop_dir",
     "bots_file",
     "default_target",
     "default_bot",

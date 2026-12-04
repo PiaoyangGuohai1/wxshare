@@ -1,4 +1,4 @@
-"""Command-line interface for `wxshare`: init, install, doctor, update, uninstall, target, bots, unpack, dispatch."""
+"""Command-line interface for `wxshare`: init, install, doctor, update, uninstall, target, bots, inbox, intake, unpack, dispatch."""
 
 from __future__ import annotations
 
@@ -38,10 +38,12 @@ from wxshare.installer import (
     build_and_install_app,
     uninstall_app,
 )
+from wxshare.intake import intake_drop_dir
 from wxshare.unpack import (
     UnpackSecurityError,
     _ensure_dir_0700,
     _write_bytes_0600,
+    prune_inbox_dir,
     unpack_shared_input,
 )
 from wxshare.updater import (
@@ -282,7 +284,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     inbox = report["inbox_dir"]
     inbox_desc = (
-        f"exists (mode {inbox['mode']})"
+        f"exists (mode {inbox['mode']}, {inbox.get('dir_count', 0)} share dir(s), {inbox.get('total_size_human', '0 B')})"
         if inbox["exists"]
         else ("writable parent (will create on first share)" if inbox["writable"] else "NOT writable")
     )
@@ -821,6 +823,7 @@ def cmd_unpack(args: argparse.Namespace) -> int:
             f"{summary['transcript_line_count']} line(s)"
         )
         print(f"WeChat URLs:  {len(summary['wechat_article_urls'])}")
+        print(f"XHS URLs:     {len(summary.get('xiaohongshu_urls', []))}")
         print(f"Other URLs:   {len(summary['other_urls'])}")
         print(f"Attachments:  {len(summary['attachment_paths'])}")
     return 0
@@ -875,6 +878,139 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_inbox_prune(args: argparse.Namespace) -> int:
+    try:
+        cfg = load_config(args.config or None)
+        eff_inbox = Path(args.inbox_dir).expanduser() if args.inbox_dir else cfg.inbox_dir
+        forbidden_roots = (cfg.config_dir, cfg.state_dir)
+        preview = prune_inbox_dir(
+            eff_inbox,
+            older_than=args.older_than,
+            dry_run=True,
+            forbidden_roots=forbidden_roots,
+        )
+    except (ConfigError, UnpackSecurityError, ValueError, OSError) as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        else:
+            print(f"wxshare inbox prune error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.dry_run or preview["pruned_count"] == 0:
+        result = dict(preview)
+        result["dry_run"] = bool(args.dry_run)
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            prefix = "[DRY-RUN] " if args.dry_run else ""
+            if result["pruned_count"] == 0:
+                print(
+                    f"{prefix}Nothing to prune in {result['inbox_dir']} "
+                    f"(scanned {result['scanned_count']} share dir(s), cutoff {result['older_than']})."
+                )
+            else:
+                print(
+                    f"{prefix}Would prune {result['pruned_count']} share dir(s) "
+                    f"({result['reclaimed_size_human']}) older than {result['older_than']}:"
+                )
+                for p in result["pruned_dirs"]:
+                    print(f"  - {p}")
+        return 0
+
+    if not args.yes:
+        if not sys.stdin.isatty():
+            msg = "Refusing non-interactive inbox prune without --yes (or pass --dry-run to preview)."
+            if args.json:
+                print(json.dumps({"ok": False, "error": msg}, ensure_ascii=False), file=sys.stderr)
+            else:
+                print(f"wxshare inbox prune: {msg}", file=sys.stderr)
+            return 1
+
+        try:
+            confirm = input(
+                f"Prune {preview['pruned_count']} unpacked share director(ies) "
+                f"({preview['reclaimed_size_human']}) older than {preview['older_than']} "
+                f"from {preview['inbox_dir']}? [y/N]: "
+            ).strip().lower()
+        except EOFError:
+            confirm = ""
+        if confirm not in ("y", "yes"):
+            print("Aborted.")
+            return 1
+
+    try:
+        result = prune_inbox_dir(
+            eff_inbox,
+            older_than=args.older_than,
+            dry_run=False,
+            forbidden_roots=forbidden_roots,
+        )
+    except (UnpackSecurityError, ValueError, OSError) as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        else:
+            print(f"wxshare inbox prune error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"Pruned {result['pruned_count']} share dir(s) ({result['reclaimed_size_human']}) "
+            f"older than {result['older_than']} from {result['inbox_dir']} "
+            f"({result['kept_count']} kept)."
+        )
+    return 0
+
+
+def cmd_intake(args: argparse.Namespace) -> int:
+    try:
+        cfg = load_config(args.config or None)
+        eff_inbox = Path(args.inbox_root).expanduser() if args.inbox_root else None
+        result = intake_drop_dir(
+            args.drop_dir or None,
+            config=cfg,
+            inbox_root=eff_inbox,
+            dispatch=bool(args.dispatch),
+            target=args.target or "",
+            instruction=args.instruction or "",
+            new_chat=bool(args.new_chat),
+            keep_source=bool(args.keep_source),
+            dry_run=bool(args.dry_run),
+            notify=not bool(args.no_notify),
+            orca_bin=Path(args.orca_bin) if args.orca_bin else None,
+        )
+    except (ConfigError, UnpackSecurityError, FileNotFoundError, ValueError, OSError) as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        else:
+            print(f"wxshare intake error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
+
+    if result["processed_count"] == 0 and result["error_count"] == 0:
+        print(
+            f"No new files to intake in {result['drop_dir']} "
+            f"(skipped {result['skipped_count']} placeholder/hidden item(s))."
+        )
+        return 0
+
+    for item in result["items"]:
+        print(f"Unpacked:     {item['title']} -> {item['inbox_dir']}")
+        print(f"Handoff file: {item['handoff_path']}")
+        if item.get("dispatch"):
+            dres = item["dispatch"]
+            print(f"Dispatched:   {dres.get('bot_display')} ({dres.get('mode')})")
+
+    for err in result["errors"]:
+        print(f"Intake error ({err['name']}): {err['error']}", file=sys.stderr)
+
+    return 0 if result["ok"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="wxshare",
@@ -893,7 +1029,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--bots-file", default="", help="Path to bots.json (or 'auto').")
     p_init.add_argument("--default-bot", default="", help="Default bot slug.")
     p_init.add_argument("--bundle-id-prefix", default="", help="Bundle ID prefix (default: io.wxshare).")
-    p_init.add_argument("--display-name", default="", help="Share menu item title (default: Send to Orca).")
+    p_init.add_argument("--display-name", default="", help="Share menu item title (default: Send to AI).")
     p_init.add_argument("-y", "--yes", "--non-interactive", dest="yes", action="store_true", help="Run non-interactively using defaults.")
     p_init.add_argument("--force", action="store_true", help="Overwrite existing config.toml.")
     p_init.add_argument("--json", action="store_true", help="Emit JSON output.")
@@ -1013,6 +1149,74 @@ def build_parser() -> argparse.ArgumentParser:
     p_bots.add_argument("--config", default="", help="Override config.toml path.")
     p_bots.add_argument("--json", action="store_true", help="Emit JSON output.")
 
+    # inbox (lifecycle & privacy hygiene)
+    p_inbox = sub.add_parser(
+        "inbox",
+        help="Manage unpacked share bundles inside inbox_dir (e.g. `wxshare inbox prune`).",
+    )
+    inbox_sub = p_inbox.add_subparsers(dest="inbox_cmd", required=True)
+    p_prune = inbox_sub.add_parser(
+        "prune",
+        help="Safely remove unpacked share directories inside inbox_dir older than a retention threshold.",
+    )
+    p_prune.add_argument(
+        "--older-than",
+        default="30d",
+        help="Retention threshold supporting <N>d or <N>h (default: 30d).",
+    )
+    p_prune.add_argument("--inbox-dir", default="", help="Override inbox_dir path.")
+    p_prune.add_argument("--dry-run", action="store_true", help="Preview directories to prune without deleting.")
+    p_prune.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt.")
+    p_prune.add_argument("--config", default="", help="Override config.toml path.")
+    p_prune.add_argument("--json", action="store_true", help="Emit JSON output.")
+
+    # intake (mobile cloud / iCloud drop folder intake)
+    p_intake = sub.add_parser(
+        "intake",
+        help="Unpack mobile exported chat .zip/files from an iCloud/cloud-sync drop folder into inbox_dir.",
+    )
+    p_intake.add_argument(
+        "drop_dir",
+        nargs="?",
+        default="",
+        help="Drop folder path (defaults to `drop_dir` in config.toml or WXSHARE_DROP_DIR).",
+    )
+    p_intake.add_argument(
+        "--dispatch",
+        action="store_true",
+        help="Also dispatch each newly unpacked bundle via `wxshare dispatch`.",
+    )
+    p_intake.add_argument(
+        "--target",
+        "--bot",
+        dest="target",
+        default="",
+        help="Target slug, display name, or `bot:<name>` when `--dispatch` is enabled.",
+    )
+    p_intake.add_argument(
+        "--instruction",
+        "--note",
+        dest="instruction",
+        default="",
+        help="Optional instruction written into _handoff.md (and dispatched when --dispatch is enabled).",
+    )
+    p_intake.add_argument(
+        "--new-chat",
+        action="store_true",
+        help="Force launching a new Orca work sub-chat when `--dispatch` is enabled.",
+    )
+    p_intake.add_argument(
+        "--keep-source",
+        action="store_true",
+        help="Keep source .zip/file in drop_dir instead of moving it into <bundle>/_source/.",
+    )
+    p_intake.add_argument("--inbox-root", default="", help="Override root inbox directory.")
+    p_intake.add_argument("--no-notify", action="store_true", help="Suppress standalone macOS notification for inbox target.")
+    p_intake.add_argument("--orca-bin", default="", help="Override path to orca CLI.")
+    p_intake.add_argument("--dry-run", action="store_true", help="Pass --dry-run to dispatch when --dispatch is enabled.")
+    p_intake.add_argument("--config", default="", help="Override config.toml path.")
+    p_intake.add_argument("--json", action="store_true", help="Emit JSON output.")
+
     # unpack
     p_unpack = sub.add_parser(
         "unpack",
@@ -1090,6 +1294,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.cmd == "bots":
         return cmd_bots(args)
+    if args.cmd == "inbox":
+        if args.inbox_cmd == "prune":
+            return cmd_inbox_prune(args)
+        return 2
+    if args.cmd == "intake":
+        return cmd_intake(args)
     if args.cmd == "unpack":
         return cmd_unpack(args)
     if args.cmd == "dispatch":

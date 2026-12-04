@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import stat
+import time
 import urllib.parse
 import zipfile
 from collections.abc import Sequence
@@ -26,10 +27,27 @@ from wxshare.config import (
 
 TRANSCRIPT_EXTENSIONS = {".txt", ".md", ".html", ".htm", ".xml", ".json"}
 LINK_SHORTCUT_EXTENSIONS = {".url", ".webloc"}
-RESERVED_META_FILES = {"_summary.json", "_handoff.md"}
+RESERVED_META_FILES = {
+    "_summary.json",
+    "_handoff.md",
+    "_launch_spec.json",
+    "_launch_terminal.command",
+    "_command_output.txt",
+}
+RESERVED_INTERNAL_DIRS = {"_source"}
 
 _STAGING_PREFIX_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}-[0-9a-fA-F]{4,32}__(.+)$")
 _DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
+_BUNDLE_PREFIX_RE = re.compile(r"^[a-z0-9_]{1,32}$")
+_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DURATION_SPEC_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([dhDH])\s*$")
+
+_XIAOHONGSHU_ROOT_DOMAINS = (
+    "xiaohongshu.com",
+    "xhslink.com",
+    "xhslink.cn",
+    "rednote.com",
+)
 
 # Stop URL matching before whitespace, HTML quotes/brackets, or CJK fullwidth punctuation.
 _URL_RE = re.compile(
@@ -325,8 +343,16 @@ def _clean_url_token(token: str) -> str:
     return cleaned
 
 
-def extract_urls_from_text(text: str) -> tuple[list[str], list[str]]:
-    """Return `(wechat_article_urls, other_urls)` deduplicated in first-seen order."""
+def _is_xiaohongshu_host(host: str) -> bool:
+    cleaned = (host or "").lower().strip(".")
+    return any(
+        cleaned == dom or cleaned.endswith(f".{dom}")
+        for dom in _XIAOHONGSHU_ROOT_DOMAINS
+    )
+
+
+def classify_urls_from_text(text: str) -> tuple[list[str], list[str], list[str]]:
+    """Return `(wechat_article_urls, xiaohongshu_urls, other_urls)` deduplicated in first-seen order."""
     unescaped = html.unescape(text)
     candidates: list[str] = []
     for match in _URL_RE.finditer(unescaped):
@@ -335,8 +361,10 @@ def extract_urls_from_text(text: str) -> tuple[list[str], list[str]]:
             candidates.append(url)
 
     wechat_urls: list[str] = []
+    xiaohongshu_urls: list[str] = []
     other_urls: list[str] = []
     seen_wechat: set[str] = set()
+    seen_xhs: set[str] = set()
     seen_other: set[str] = set()
 
     for url in candidates:
@@ -358,12 +386,23 @@ def extract_urls_from_text(text: str) -> tuple[list[str], list[str]]:
             if dedup_key not in seen_wechat:
                 seen_wechat.add(dedup_key)
                 wechat_urls.append(url)
+        elif _is_xiaohongshu_host(host):
+            dedup_key = urllib.parse.urlunsplit((scheme, host, parsed.path, parsed.query, parsed.fragment))
+            if dedup_key not in seen_xhs:
+                seen_xhs.add(dedup_key)
+                xiaohongshu_urls.append(url)
         else:
             if url not in seen_other:
                 seen_other.add(url)
                 other_urls.append(url)
 
-    return wechat_urls, other_urls
+    return wechat_urls, xiaohongshu_urls, other_urls
+
+
+def extract_urls_from_text(text: str) -> tuple[list[str], list[str]]:
+    """Return `(wechat_article_urls, other_urls)` deduplicated in first-seen order."""
+    wechat_urls, xiaohongshu_urls, other_urls = classify_urls_from_text(text)
+    return wechat_urls, [*xiaohongshu_urls, *other_urls]
 
 
 def _collect_json_strings(obj: Any, out: list[str]) -> None:
@@ -433,6 +472,7 @@ def _derive_title(
     source_hint: str,
     transcript_blocks: list[tuple[str, str]],
     wechat_urls: list[str],
+    xiaohongshu_urls: list[str] = (),
     other_urls: list[str],
     attachments: list[dict[str, Any]],
 ) -> str:
@@ -447,6 +487,7 @@ def _derive_title(
         "shared_file",
         "shared_attachment",
         "wechat-chat-history",
+        "聊天记录",
         "chat",
         "archive",
         "index",
@@ -467,6 +508,8 @@ def _derive_title(
 
     if wechat_urls:
         return f"WeChat Articles ({len(wechat_urls)})"
+    if xiaohongshu_urls:
+        return f"Xiaohongshu Notes ({len(xiaohongshu_urls)})"
     if other_urls:
         return f"Shared Links ({len(other_urls)})"
     if attachments:
@@ -494,15 +537,17 @@ def scan_inbox_dir(
     total_lines = 0
 
     all_wechat_urls: list[str] = []
+    all_xiaohongshu_urls: list[str] = []
     all_other_urls: list[str] = []
     seen_wx: set[str] = set()
+    seen_xhs: set[str] = set()
     seen_other: set[str] = set()
 
     attachments: list[dict[str, Any]] = []
 
-    def _merge_urls(wx_list: list[str], other_list: list[str]) -> None:
+    def _merge_urls(wx_list: list[str], xhs_list: list[str], other_list: list[str]) -> None:
         for u in wx_list:
-            wx_norm, _ = extract_urls_from_text(u)
+            wx_norm, _, _ = classify_urls_from_text(u)
             key = wx_norm[0] if wx_norm else u
             parsed = urllib.parse.urlsplit(key)
             frag = parsed.fragment.lower()
@@ -513,6 +558,22 @@ def scan_inbox_dir(
             if dkey not in seen_wx:
                 seen_wx.add(dkey)
                 all_wechat_urls.append(key)
+        for u in xhs_list:
+            _, xhs_norm, _ = classify_urls_from_text(u)
+            key = xhs_norm[0] if xhs_norm else u
+            parsed = urllib.parse.urlsplit(key)
+            dkey = urllib.parse.urlunsplit(
+                (
+                    parsed.scheme.lower(),
+                    (parsed.hostname or "").lower(),
+                    parsed.path,
+                    parsed.query,
+                    parsed.fragment,
+                )
+            )
+            if dkey not in seen_xhs:
+                seen_xhs.add(dkey)
+                all_xiaohongshu_urls.append(key)
         for u in other_list:
             if u not in seen_other:
                 seen_other.add(u)
@@ -526,6 +587,7 @@ def scan_inbox_dir(
             and not p.is_symlink()
             and p.name not in RESERVED_META_FILES
             and p.name != ".DS_Store"
+            and p.relative_to(resolved_dir).parts[0] not in RESERVED_INTERNAL_DIRS
         ),
         key=lambda p: (len(p.relative_to(resolved_dir).parts), p.relative_to(resolved_dir).as_posix()),
     )
@@ -539,10 +601,10 @@ def scan_inbox_dir(
             raw = fpath.read_bytes()
             readable, direct_urls = _parse_link_shortcut(fpath, raw)
             for du in direct_urls:
-                wx_u, oth_u = extract_urls_from_text(du)
-                _merge_urls(wx_u, oth_u)
-            wx_u, oth_u = extract_urls_from_text(readable)
-            _merge_urls(wx_u, oth_u)
+                wx_u, xhs_u, oth_u = classify_urls_from_text(du)
+                _merge_urls(wx_u, xhs_u, oth_u)
+            wx_u, xhs_u, oth_u = classify_urls_from_text(readable)
+            _merge_urls(wx_u, xhs_u, oth_u)
             if readable:
                 transcript_files.append(rel)
                 transcript_abs_paths.append(str(fpath))
@@ -555,8 +617,8 @@ def scan_inbox_dir(
             raw = fpath.read_bytes()
             decoded = decode_text_with_fallback(raw)
             if decoded is not None:
-                wx_u, oth_u = extract_urls_from_text(decoded)
-                _merge_urls(wx_u, oth_u)
+                wx_u, xhs_u, oth_u = classify_urls_from_text(decoded)
+                _merge_urls(wx_u, xhs_u, oth_u)
 
                 readable = decoded.strip()
                 if ext == ".json":
@@ -565,8 +627,8 @@ def scan_inbox_dir(
                         json_strings: list[str] = []
                         _collect_json_strings(parsed_json, json_strings)
                         joined_json_str = "\n".join(json_strings)
-                        j_wx, j_oth = extract_urls_from_text(joined_json_str)
-                        _merge_urls(j_wx, j_oth)
+                        j_wx, j_xhs, j_oth = classify_urls_from_text(joined_json_str)
+                        _merge_urls(j_wx, j_xhs, j_oth)
                         readable = json.dumps(parsed_json, ensure_ascii=False, indent=2)
                     except json.JSONDecodeError:
                         pass
@@ -605,6 +667,7 @@ def scan_inbox_dir(
         source_hint=source_hint,
         transcript_blocks=transcript_blocks,
         wechat_urls=all_wechat_urls,
+        xiaohongshu_urls=all_xiaohongshu_urls,
         other_urls=all_other_urls,
         attachments=attachments,
     )
@@ -616,6 +679,7 @@ def scan_inbox_dir(
         "transcript_abs_paths": transcript_abs_paths,
         "transcript_line_count": total_lines,
         "wechat_article_urls": all_wechat_urls,
+        "xiaohongshu_urls": all_xiaohongshu_urls,
         "other_urls": all_other_urls,
         "attachment_paths": [item["abs_path"] for item in attachments],
         "attachments": attachments,
@@ -640,9 +704,13 @@ def unpack_shared_input(
     max_files: int = DEFAULT_MAX_FILES,
     preview_max_chars: int = DEFAULT_PREVIEW_MAX_CHARS,
     cleanup_source: bool = False,
+    bundle_prefix: str = "mac_share",
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Safely unpack a shared `.zip` or file(s) into `<inbox_root>/YYYY-MM-DD/mac_share_<HHMMSS>_<shortid>/`."""
+    """Safely unpack a shared `.zip` or file(s) into `<inbox_root>/YYYY-MM-DD/<bundle_prefix>_<HHMMSS>_<shortid>/`."""
+    clean_prefix = (bundle_prefix or "").strip()
+    if not _BUNDLE_PREFIX_RE.match(clean_prefix):
+        raise ValueError(f"Invalid bundle_prefix {bundle_prefix!r}; expected lowercase slug like 'mac_share'")
     if isinstance(inputs, (Path, str)):
         raw_list = [Path(inputs)]
     else:
@@ -671,10 +739,10 @@ def unpack_shared_input(
     _ensure_dir_0700(resolved_root)
     _ensure_dir_0700(day_dir)
 
-    inbox_dir = day_dir / f"mac_share_{time_part}_{short_id}"
+    inbox_dir = day_dir / f"{clean_prefix}_{time_part}_{short_id}"
     while inbox_dir.exists():
         short_id = secrets.token_hex(3)
-        inbox_dir = day_dir / f"mac_share_{time_part}_{short_id}"
+        inbox_dir = day_dir / f"{clean_prefix}_{time_part}_{short_id}"
     _ensure_dir_0700(inbox_dir)
 
     try:
@@ -714,3 +782,193 @@ def unpack_shared_input(
                 pass
 
     return summary
+
+
+def parse_older_than_spec(spec: str) -> float:
+    """Parse `<N>d` or `<N>h` duration string into positive seconds."""
+    m = _DURATION_SPEC_RE.match(spec or "")
+    if not m:
+        raise ValueError(
+            f"Invalid --older-than duration {spec!r}; expected positive '<N>d' or '<N>h' (e.g. '30d', '24h')."
+        )
+    amount = float(m.group(1))
+    unit = m.group(2).lower()
+    if amount <= 0.0:
+        raise ValueError(
+            f"Invalid --older-than duration {spec!r}; duration must be greater than zero."
+        )
+    multiplier = 86400.0 if unit == "d" else 3600.0
+    return amount * multiplier
+
+
+def _measure_tree_bytes_no_symlinks(root: Path) -> int:
+    if root.is_symlink() or not root.is_dir():
+        return 0
+    total = 0
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        base = Path(dirpath)
+        dirnames[:] = [d for d in dirnames if not (base / d).is_symlink()]
+        for fname in filenames:
+            fpath = base / fname
+            try:
+                st = fpath.lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                total += st.st_size
+    return total
+
+
+def _is_share_bundle_dir(candidate: Path) -> bool:
+    if candidate.is_symlink() or not candidate.is_dir():
+        return False
+    if candidate.name.startswith(("mac_share_", "mobile_drop_")):
+        return True
+    return (candidate / "_summary.json").is_file() or (candidate / "_handoff.md").is_file()
+
+
+def _iter_share_bundle_dirs(inbox_root: Path) -> list[Path]:
+    if inbox_root.is_symlink() or not inbox_root.is_dir():
+        return []
+    bundles: list[Path] = []
+    try:
+        top_entries = sorted(inbox_root.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return []
+    for child in top_entries:
+        if child.is_symlink() or not child.is_dir():
+            continue
+        if _DATE_DIR_RE.match(child.name):
+            try:
+                sub_entries = sorted(child.iterdir(), key=lambda p: p.name)
+            except OSError:
+                continue
+            for sub in sub_entries:
+                if _is_share_bundle_dir(sub):
+                    bundles.append(sub)
+        elif _is_share_bundle_dir(child):
+            bundles.append(child)
+    return bundles
+
+
+def inspect_inbox_dir(inbox_root: Path) -> dict[str, Any]:
+    """Return share bundle directory count and total byte size for `inbox_root` without following symlinks."""
+    expanded = inbox_root.expanduser()
+    if expanded.is_symlink() or not expanded.is_dir():
+        return {
+            "dir_count": 0,
+            "total_bytes": 0,
+            "total_size_human": "0 B",
+        }
+    bundles = _iter_share_bundle_dirs(expanded)
+    total_bytes = _measure_tree_bytes_no_symlinks(expanded)
+    return {
+        "dir_count": len(bundles),
+        "total_bytes": total_bytes,
+        "total_size_human": format_human_size(total_bytes),
+    }
+
+
+def prune_inbox_dir(
+    inbox_root: Path,
+    *,
+    older_than: str = "30d",
+    dry_run: bool = False,
+    now_ts: float | None = None,
+    forbidden_roots: Sequence[Path] = (),
+) -> dict[str, Any]:
+    """Safely prune unpacked share bundle directories inside `inbox_root` older than `older_than`."""
+    cutoff_seconds = parse_older_than_spec(older_than)
+    clean_spec = older_than.strip()
+
+    expanded = inbox_root.expanduser()
+    if expanded.is_symlink():
+        raise UnpackSecurityError(f"Refusing to prune symlinked inbox_dir: {expanded}")
+
+    resolved_root = expanded.resolve(strict=False)
+    unsafe_targets = {
+        Path("/").resolve(),
+        Path.home().expanduser().resolve(strict=False),
+        Path("/Applications").resolve(strict=False),
+        Path("/Users").resolve(strict=False),
+        Path("/home").resolve(strict=False),
+        Path("/tmp").resolve(strict=False),
+        *(p.expanduser().resolve(strict=False) for p in forbidden_roots),
+    }
+    if resolved_root in unsafe_targets:
+        raise UnpackSecurityError(f"Refusing to prune unsafe root directory: {resolved_root}")
+
+    if not expanded.exists():
+        return {
+            "ok": True,
+            "dry_run": dry_run,
+            "inbox_dir": str(expanded),
+            "older_than": clean_spec,
+            "cutoff_seconds": cutoff_seconds,
+            "scanned_count": 0,
+            "pruned_count": 0,
+            "kept_count": 0,
+            "reclaimed_bytes": 0,
+            "reclaimed_size_human": "0 B",
+            "pruned_dirs": [],
+            "removed_empty_day_dirs": [],
+        }
+    if not expanded.is_dir():
+        raise UnpackSecurityError(f"inbox_dir is not a directory: {expanded}")
+
+    eff_now = time.time() if now_ts is None else float(now_ts)
+    cutoff_ts = eff_now - cutoff_seconds
+
+    bundles = _iter_share_bundle_dirs(resolved_root)
+    to_prune: list[tuple[Path, int]] = []
+    for bdir in bundles:
+        if bdir.is_symlink():
+            continue
+        resolved_bdir = bdir.resolve(strict=False)
+        if resolved_root not in resolved_bdir.parents:
+            raise UnpackSecurityError(f"Refusing to prune path outside inbox_dir: {bdir}")
+        try:
+            mtime = bdir.lstat().st_mtime
+        except OSError:
+            continue
+        if mtime < cutoff_ts:
+            to_prune.append((bdir, _measure_tree_bytes_no_symlinks(bdir)))
+
+    reclaimed_bytes = sum(sz for _, sz in to_prune)
+    pruned_dirs = [str(p) for p, _ in to_prune]
+    removed_day_dirs: list[str] = []
+
+    if not dry_run:
+        candidate_day_dirs: set[Path] = set()
+        for bdir, _ in to_prune:
+            parent = bdir.parent
+            if parent != resolved_root and _DATE_DIR_RE.match(parent.name):
+                candidate_day_dirs.add(parent)
+            shutil.rmtree(bdir)
+
+        for day_dir in sorted(candidate_day_dirs, key=lambda p: p.name):
+            if day_dir.is_symlink() or not day_dir.is_dir():
+                continue
+            if resolved_root not in day_dir.resolve(strict=False).parents:
+                continue
+            try:
+                if not any(day_dir.iterdir()):
+                    day_dir.rmdir()
+                    removed_day_dirs.append(str(day_dir))
+            except OSError:
+                pass
+
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "inbox_dir": str(resolved_root),
+        "older_than": clean_spec,
+        "cutoff_seconds": cutoff_seconds,
+        "scanned_count": len(bundles),
+        "pruned_count": len(to_prune),
+        "kept_count": len(bundles) - len(to_prune),
+        "reclaimed_bytes": reclaimed_bytes,
+        "reclaimed_size_human": format_human_size(reclaimed_bytes),
+        "pruned_dirs": pruned_dirs,
+        "removed_empty_day_dirs": removed_day_dirs,
+    }

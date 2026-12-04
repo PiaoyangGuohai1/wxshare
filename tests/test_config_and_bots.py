@@ -30,8 +30,9 @@ def test_four_layer_config_precedence_and_defaults(tmp_path: Path) -> None:
     assert cfg_default.bundle_id_prefix == "io.wxshare"
     assert cfg_default.host_bundle_id == "io.wxshare.host"
     assert cfg_default.extension_bundle_id == "io.wxshare.host.SendToOrca"
-    assert cfg_default.extension_display_name == "Send to Orca"
+    assert cfg_default.extension_display_name == "Send to AI"
     assert str(cfg_default.app_install_path) == "/Applications/OrcaWeChatShare.app"
+    assert cfg_default.drop_dir is None
     assert cfg_default.zero_popup is True
     assert cfg_default.max_idle_hours == 6.0
 
@@ -41,6 +42,7 @@ def test_four_layer_config_precedence_and_defaults(tmp_path: Path) -> None:
     toml_file = cfg_dir / "config.toml"
     toml_file.write_text(
         'inbox_dir = "~/CustomInbox"\n'
+        'drop_dir = "~/MobileDrops"\n'
         'bundle_id_prefix = "org.example.wxshare"\n'
         'extension_display_name = "Forward to Orca"\n'
         'default_bot = "work"\n'
@@ -51,6 +53,7 @@ def test_four_layer_config_precedence_and_defaults(tmp_path: Path) -> None:
     )
     cfg_toml = load_config(environ={}, home=fake_home)
     assert cfg_toml.inbox_dir == fake_home / "CustomInbox"
+    assert cfg_toml.drop_dir == fake_home / "MobileDrops"
     assert cfg_toml.host_bundle_id == "org.example.wxshare.host"
     assert cfg_toml.extension_bundle_id == "org.example.wxshare.host.SendToOrca"
     assert cfg_toml.extension_display_name == "Forward to Orca"
@@ -62,6 +65,7 @@ def test_four_layer_config_precedence_and_defaults(tmp_path: Path) -> None:
     # Layer 2: Environment variables override TOML
     env_override = {
         "WXSHARE_INBOX_DIR": str(tmp_path / "env_inbox"),
+        "WXSHARE_DROP_DIR": str(tmp_path / "env_drop"),
         "WXSHARE_BUNDLE_ID_PREFIX": "dev.acme.bridge",
         "WXSHARE_DEFAULT_BOT": "research",
         "WXSHARE_ZERO_POPUP": "true",
@@ -70,6 +74,7 @@ def test_four_layer_config_precedence_and_defaults(tmp_path: Path) -> None:
     }
     cfg_env = load_config(environ=env_override, home=fake_home)
     assert cfg_env.inbox_dir == tmp_path / "env_inbox"
+    assert cfg_env.drop_dir == tmp_path / "env_drop"
     assert cfg_env.host_bundle_id == "dev.acme.bridge.host"
     assert cfg_env.default_bot == "research"
     assert cfg_env.zero_popup is True
@@ -96,6 +101,8 @@ def test_invalid_bundle_id_prefix_rejected(tmp_path: Path) -> None:
 def test_zero_popup_and_max_idle_hours_validation_and_example_toml(tmp_path: Path) -> None:
     example_path = Path(__file__).resolve().parents[1] / "examples" / "config.example.toml"
     cfg_example = load_config(example_path, environ={}, home=tmp_path)
+    assert cfg_example.extension_display_name == "Send to AI"
+    assert cfg_example.extension_bundle_id == "io.wxshare.host.SendToOrca"
     assert cfg_example.zero_popup is True
     assert cfg_example.max_idle_hours == 6.0
 

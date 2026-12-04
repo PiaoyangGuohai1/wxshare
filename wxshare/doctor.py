@@ -20,6 +20,7 @@ from wxshare.config import (
     load_config,
 )
 from wxshare.installer import read_app_bundle_id, resolve_wxshare_cli_path
+from wxshare.unpack import inspect_inbox_dir
 
 
 def parse_pluginkit_output(output: str) -> dict[str, dict[str, Any]]:
@@ -207,6 +208,11 @@ def collect_doctor_report(
         inbox_writable = anc.is_dir() and os.access(anc, os.W_OK | os.X_OK)
 
     inbox_ok = (not inbox_symlink) and inbox_perms_ok and inbox_writable
+    inbox_stats = (
+        inspect_inbox_dir(inbox_path)
+        if inbox_exists
+        else {"dir_count": 0, "total_bytes": 0, "total_size_human": "0 B"}
+    )
 
     healthy = bool(
         macos_ok
@@ -276,6 +282,9 @@ def collect_doctor_report(
             "mode": inbox_mode_octal,
             "permissions_ok": inbox_perms_ok,
             "writable": inbox_writable,
+            "dir_count": inbox_stats["dir_count"],
+            "total_bytes": inbox_stats["total_bytes"],
+            "total_size_human": inbox_stats["total_size_human"],
             "ok": inbox_ok,
         },
     }
