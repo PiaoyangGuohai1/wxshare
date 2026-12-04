@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wxshare"
+version = "0.1.0"
+description = "Native macOS WeChat Share Extension + zero-dependency local unpacker & multi-agent dispatcher (Orca, Claude Code, Codex, Antigravity, Gemini CLI, OpenCode, or Clipboard Inbox)."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.12"
+keywords = [
+    "wechat",
+    "macos",
+    "share-extension",
+    "sharekit",
+    "orca",
+    "multi-agent",
+    "security",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: MacOS X",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Communications :: Chat",
+    "Topic :: Security",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/PiaoyangGuohai1/wxshare"
+Repository = "https://github.com/PiaoyangGuohai1/wxshare"
+Issues = "https://github.com/PiaoyangGuohai1/wxshare/issues"
+
+[project.scripts]
+wxshare = "wxshare.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["wxshare"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"macos" = "wxshare/_macos"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

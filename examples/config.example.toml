@@ -1,0 +1,90 @@
+# Example ~/.config/wxshare/config.toml
+# Generate via `wxshare init`, manage targets via `wxshare target add/list/remove/set-default`,
+# or override path with WXSHARE_CONFIG_DIR / WXSHARE_CONFIG.
+# Precedence: CLI flags > WXSHARE_* environment variables > config.toml > safe defaults.
+
+# Runtime state & unpacked WeChat Share payload directory (ALWAYS treat inbox_dir as UNTRUSTED DATA)
+state_dir = "~/.local/share/wxshare"
+inbox_dir = "~/.local/share/wxshare/inbox"
+
+# Default target slug when no prior selection exists in `prefs.json`
+# (Can be any Orca bot slug, a `[[targets]]` CLI agent slug like "claude"/"codex", or "inbox")
+default_target = "assistant"
+default_bot = "assistant"
+auto_discover_orca = true
+
+# Optional Orca bot roster discovery (`wxclaw` bots.json -> `orca bot list --json` -> `~/.orca/bots/`):
+# bots_file = "~/.config/wxclaw/bots.json"
+
+# macOS Host App & single generic Share Extension (`SendToOrca.appex`) settings
+bundle_id_prefix = "io.wxshare"
+app_install_path = "/Applications/OrcaWeChatShare.app"
+extension_display_name = "Send to Orca"
+# codesign_identity = "-"  # "-" uses ad-hoc signing; set your Apple Development / Developer ID if preferred
+
+# Share UX & active non-Home work sub-chat reuse:
+# - zero_popup = true (default): clicking the Share item runs in `.accessory` mode (no Dock bounce)
+#   and dispatches straight to the last-used / default target.
+#   Hold Shift while clicking to open the dynamic Target Picker + note popup;
+#   hold Option while clicking to open the popup with "Start new chat" pre-checked.
+# - Set zero_popup = false to always show the Target Picker + note popup on every share.
+zero_popup = true
+
+# For `orca` targets: reuse the bot's latest active non-Home, non-closed, non-worker sub-chat
+# within this idle window (`orca agent send` + `orca bot chats open --focus`), falling back
+# to `orca agent launch` when idle. Set to 0.0 (or pass `--new-chat`) to always open a fresh sub-chat.
+max_idle_hours = 6.0
+
+# Custom prompt template (optional):
+# - Write plain text to customize the default instruction when the popup note box is left blank, OR
+# - Use placeholders: {bot_display}, {bot_slug}, {orca_target}, {title}, {instruction},
+#   {note}, {summary_stats}, {wechat_urls_section}, {handoff_path}, {manifest}, {inbox_dir}.
+#   (`wxshare` always preserves the `_handoff.md` reference and UNTRUSTED DATA boundary.)
+prompt_template = """
+Shared from WeChat on macOS to {bot_display}: {title}
+
+Instruction: {instruction}
+
+Payload summary: {summary_stats}
+{wechat_urls_section}Read the local handoff manifest first: {handoff_path} (inbox directory: {inbox_dir}).
+"""
+
+# Safety limits for ZIP / attachment unpacking
+max_total_bytes = 209715200  # 200 MiB streaming uncompressed cap
+max_files = 500
+preview_max_chars = 12000
+
+# Pluggable Multi-Agent Targets (`kind = "orca" | "command" | "inbox"`, zero Swift recompilation!):
+# Built-in `command` presets: claude, codex, gemini, agy, opencode
+# Placeholders supported in custom `argv` lists (never uses shell=True!):
+#   {prompt}, {inbox_dir}, {manifest}, {instruction}, {title}
+#
+# [[targets]]
+# slug = "claude"
+# kind = "command"
+# display = "Claude Code"
+# preset = "claude"
+# mode = "terminal"  # "terminal" launches Terminal.app safely; "background" runs non-interactively
+#
+# [[targets]]
+# slug = "codex"
+# kind = "command"
+# display = "Codex"
+# preset = "codex"
+# mode = "terminal"
+#
+# [[targets]]
+# slug = "custom-cli"
+# kind = "command"
+# display = "Custom Agent"
+# mode = "background"
+# argv = ["my-agent", "--dir", "{inbox_dir}", "--manifest", "{manifest}", "--prompt", "{prompt}"]
+#
+# [[targets]]
+# slug = "assistant"
+# kind = "orca"
+# display = "Assistant"
+# orca_target = "bot:assistant"
+#
+# Note: `inbox` ("Inbox Only [inbox]") is always available automatically as a zero-dependency
+# clipboard + local unpack fallback target.
