@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-**原生 macOS 微信系统分享扩展 + 手机云盘投递夹 → 任意 AI 智能体**（Orca、Claude Code、Codex、Antigravity `agy`、Gemini CLI、OpenCode、自定义命令行 Agent 或纯剪贴板收件箱），基于零第三方依赖 Python 3.12 安全解包器与防提示词注入投递引擎。
+**原生 macOS 微信系统分享扩展 + 手机云盘投递夹 → 任意 AI 智能体**（**最佳长期个人秘书方案推荐搭配 [Orca](https://github.com/stablyai/orca)**，亦支持零依赖直连 Claude Code、Codex、Antigravity `agy`、Gemini CLI、OpenCode、自定义命令行 Agent 或纯剪贴板收件箱），基于零第三方依赖 Python 3.12 安全解包器与防提示词注入投递引擎。
 
 手机端微信机器人（腾讯 iLink 协议）不支持直接转发**合并群聊记录卡片**和**公众号图文卡片**。`wxshare` 同时打通桌面端与手机端闭环：
 - **桌面端（Mac 微信）**：右键消息 → **「多选 → 合并转发 → 转发到其他应用 → Send to AI」**（菜单名可自定义）。默认零弹窗（`zero_popup = true`，`.accessory` 模式不弹跳 Dock）静默解包并直达当前 AI 工具；按住 **`⇧ Shift`** 或 **`⌥ Option`** 点击按需呼出多智能体切换与指令窗口。
@@ -39,7 +39,7 @@ flowchart LR
 ### 核心工程特性
 
 - **支持任意 AI Agent（增删目标零 Swift 重编译）**：仅安装一个通用系统分享扩展（`io.wxshare.host.SendToOrca`，默认菜单名 `"Send to AI"`，保持原有 Bundle ID 与已装环境 100% 兼容）。随时通过 `wxshare target add/remove/set-default` 增删目标，弹窗选择栏实时展示 `Claude Code [command]`、`Assistant [orca]`、`Inbox Only [inbox]`，**无需重编译 Swift 或重跑签名**：
-  - **`kind = "orca"`**：自动发现 `wxclaw` 的 `bots.json`、`orca bot list --json` 或 `~/.orca/bots/`，优先复用 `max_idle_hours`（默认 `6.0` 小时）内最近活跃的非 Home 工作子会话（`orca agent send` + `orca bot chats open --focus`），超期空闲或传入 `--new-chat` 时自动回退 `orca agent launch` 新建子会话。
+  - **`kind = "orca"` *(最佳长期个人秘书方案)***：自动发现 `wxclaw` 的 `bots.json`、`orca bot list --json` 或 `~/.orca/bots/`，优先复用 `max_idle_hours`（默认 `6.0` 小时）内最近活跃的非 Home 工作子会话（`orca agent send` + `orca bot chats open --focus`），超期空闲或传入 `--new-chat` 时自动回退 `orca agent launch` 新建子会话。搭配 [Orca](https://github.com/stablyai/orca) 与 [`wxclaw`](https://github.com/PiaoyangGuohai1/wxclaw) 可在零 API Key 复用本机 `claude` / `codex` / `agy` 登录态的同时，获得单 CLI 原生缺失的 `SOUL.md` / `MEMORY.md` 长期个人记忆、多课题并行隔离与桌面看板无缝接力。
   - **`kind = "command"`**：内置 **`claude`**（Claude Code）、**`codex`**、**`gemini`**（Gemini CLI）、**`agy`**（Antigravity CLI）、**`opencode`** 五大预设及自定义 `argv` 数组（`{prompt}`、`{inbox_dir}`、`{manifest}`、`{instruction}`），支持 `mode = "terminal"`（静态 `os.execvpe` 启动器打开 `Terminal.app`）与 `mode = "background"`（纯 `argv` 调用 `subprocess.run`，绝不走 `shell=True`）。
   - **`kind = "inbox"`**：始终内置保底的零依赖目标（`Inbox Only [inbox]`），安全解包落盘并将提示词与 `_handoff.md` 路径复制到剪贴板（`pbcopy`）及发送系统通知。
 - **链接精细分栏与本地配套工具路由提示**：在 `_summary.json` 与 `_handoff.md` 中将微信公众号链接（`mp.weixin.qq.com`）、小红书链接（`xiaohongshu.com`、`xhslink.com`、`xhslink.cn`、`rednote.com`）与其他普通网页链接独立分栏；仅当检测到本机已安装 [`wxkit`](https://github.com/PiaoyangGuohai1/wxkit) 或 [`xhskit`](https://github.com/PiaoyangGuohai1/xhskit) 时，在 `_handoff.md` 自动追加 1–3 行本地命令提示（公众号调 `wxkit fetch --save`、小红书趁 `xsec_token` 有效立即调 `xhskit fetch --save`、长图卡片调 `xhskit ocr`），`wxshare` 自身全程零网络请求。
@@ -63,11 +63,11 @@ uv tool install git+https://github.com/PiaoyangGuohai1/wxshare.git
 
 ```sh
 wxshare init
-
-# 可选：除自动发现的 Orca Bots 外，一键添加本机 CLI 智能体目标
+# 若本机已安装 Orca（推荐最佳方案），wxshare 会开箱自动发现全部 Orca Bots，无需手动添加目标；
+# 仅在直连独立命令行智能体时，按需添加以下 CLI 目标：
 wxshare target add claude --kind command --display "Claude Code" --preset claude --mode terminal
 wxshare target add codex  --kind command --display "Codex"       --preset codex  --mode terminal
-wxshare target set-default claude   # 也可设为任意 Orca Bot slug 或 "inbox"
+wxshare target set-default <你的Orca-Bot名或claude>   # 也可设为 "inbox"
 wxshare target list
 ```
 

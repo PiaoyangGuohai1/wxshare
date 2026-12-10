@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-**macOS WeChat Share Extension + Mobile Cloud Drop → Any AI Agent** (Orca, Claude Code, Codex, Antigravity `agy`, Gemini CLI, OpenCode, custom CLI tools, or Clipboard Inbox) via a zero-dependency Python 3.12 local unpacker & prompt-injection hardened dispatcher.
+**macOS WeChat Share Extension + Mobile Cloud Drop → Any AI Agent** (**[Orca](https://github.com/stablyai/orca) recommended as the best long-term Personal Agent backend**, or zero-dependency direct dispatch to Claude Code, Codex, Antigravity `agy`, Gemini CLI, OpenCode, custom CLI tools, or Clipboard Inbox) via a zero-dependency Python 3.12 local unpacker & prompt-injection hardened dispatcher.
 
 Mobile WeChat bots (Tencent iLink protocol) cannot directly forward **merged group chat histories** or **Official Account article cards**. `wxshare` closes both desktop and mobile gaps:
 - **Desktop (WeChat for Mac)**: Right-click messages → **Select Multiple → Combined Forward → Share to Other Apps → Send to AI** (customizable menu label). By default (`zero_popup = true`), `wxshare` unpacks in `.accessory` mode (no Dock bounce) and dispatches straight to your active AI target; hold **`⇧ Shift`** or **`⌥ Option`** while clicking to open the Target Picker & note window on demand.
@@ -39,7 +39,7 @@ flowchart LR
 ### Key Capabilities
 
 - **Works with ANY AI Agent (Zero Swift Recompilation)**: Installs **one** generic Share Extension (`io.wxshare.host.SendToOrca`, default menu title `"Send to AI"`). Add, remove, or switch targets anytime via `wxshare target add/remove/set-default`—the Shift/Option picker immediately renders `Claude Code [command]`, `Assistant [orca]`, `Inbox Only [inbox]`, etc. without `swiftc` rebuilds or `pluginkit` churn:
-  - **`kind = "orca"`**: Auto-discovers bots from `wxclaw` `bots.json`, `orca bot list --json`, or `~/.orca/bots/`, and reuses the latest active non-Home work sub-chat within `max_idle_hours` (`6.0`h default) via `orca agent send` + `orca bot chats open --focus`, falling back cleanly to `orca agent launch` when idle or when `--new-chat` is set.
+  - **`kind = "orca"` *(Recommended best setup for a Personal Agent)***: Auto-discovers bots from `wxclaw` `bots.json`, `orca bot list --json`, or `~/.orca/bots/`, and reuses the latest active non-Home work sub-chat within `max_idle_hours` (`6.0`h default) via `orca agent send` + `orca bot chats open --focus`, falling back cleanly to `orca agent launch` when idle or when `--new-chat` is set. Pairing with [Orca](https://github.com/stablyai/orca) and [`wxclaw`](https://github.com/PiaoyangGuohai1/wxclaw) reuses your signed-in `claude` / `codex` / `agy` subscriptions with zero API keys while adding structured `SOUL.md` / `MEMORY.md` personal memory, multi-topic isolation, and desktop board continuity.
   - **`kind = "command"`**: Built-in presets for **`claude`** (Claude Code), **`codex`** (Codex CLI), **`gemini`** (Gemini CLI), **`agy`** (Antigravity CLI), and **`opencode`**, plus arbitrary custom `argv` arrays (`{prompt}`, `{inbox_dir}`, `{manifest}`, `{instruction}`). Supports `mode = "terminal"` (`os.execvpe` launcher opened in `Terminal.app`—zero shell string interpolation) and `mode = "background"` (`subprocess.run` with explicit `argv`, never `shell=True`).
   - **`kind = "inbox"`**: Always-available zero-dependency target (`Inbox Only [inbox]`). Unpacks to `inbox_dir`, copies the hardened prompt + `_handoff.md` path to the macOS clipboard (`pbcopy`), and posts a notification.
 - **URL Classification & Companion Suite Hints**: Separates WeChat Official Account articles (`mp.weixin.qq.com`), Xiaohongshu links (`xiaohongshu.com`, `xhslink.com`, `xhslink.cn`, `rednote.com`), and other URLs in `_summary.json` and `_handoff.md`. When [`wxkit`](https://github.com/PiaoyangGuohai1/wxkit) or [`xhskit`](https://github.com/PiaoyangGuohai1/xhskit) is detected on `PATH` / `~/.local/bin`, `_handoff.md` appends concise 1–3 line local tool hints (`wxkit fetch --save`, `xhskit fetch --save` before `xsec_token` expires, `xhskit ocr`) without auto-fetching URLs inside `wxshare`.
@@ -63,11 +63,11 @@ uv tool install git+https://github.com/PiaoyangGuohai1/wxshare.git
 
 ```sh
 wxshare init
-
-# Optional: register CLI agents alongside any auto-discovered Orca bots
+# If Orca is installed (recommended best setup), all Orca bots are auto-discovered out of the box.
+# Optional — register standalone CLI agents when running without Orca (or alongside it):
 wxshare target add claude --kind command --display "Claude Code" --preset claude --mode terminal
 wxshare target add codex  --kind command --display "Codex"       --preset codex  --mode terminal
-wxshare target set-default claude   # or an Orca bot slug, or "inbox"
+wxshare target set-default <your-orca-bot-or-claude>   # or "inbox"
 wxshare target list
 ```
 
