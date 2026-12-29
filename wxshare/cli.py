@@ -15,6 +15,7 @@ from wxshare.bots import (
     discover_bots,
     discover_targets,
     parse_targets_data,
+    resolve_legacy_bot,
     resolve_target,
     validate_target_slug,
 )
@@ -43,6 +44,7 @@ from wxshare.unpack import (
     UnpackSecurityError,
     _ensure_dir_0700,
     _write_bytes_0600,
+    legacy_staging_bot,
     prune_inbox_dir,
     unpack_shared_input,
 )
@@ -212,7 +214,17 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         config=cfg,
         app_path=Path(args.app_path) if args.app_path else None,
         orca_bin=Path(args.orca_bin) if args.orca_bin else None,
+        inbox_root=Path(args.inbox_root) if args.inbox_root else None,
     )
+    if args.cmd == "status":
+        app = report["app_bundle"]
+        report.update(
+            app_path=app["path"], app_installed=app["installed"], appex_bundles_present=app["appex_present"],
+            codesign_ok=app["codesign_ok"], codesign_detail=app["codesign_detail"],
+            orca_bin=report["orca_cli"]["path"], orca_reachable=report["orca_cli"]["ok"],
+            wxshare_bin=report["wxshare_cli"]["path"], wxshare_bin_reachable=report["wxshare_cli"]["ok"],
+            inbox_root=report["inbox_dir"]["path"], inbox_root_exists=report["inbox_dir"]["exists"],
+        )
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if report["healthy"] else 1
@@ -277,10 +289,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     else:
         print(f"  [FAIL] App bundle:  {app['path']} (not installed — run `wxshare install`)")
 
-    ext = report["extension"]
-    ext_ok = bool(ext.get("registered") and ext.get("enabled"))
-    ext_state = "enabled" if ext_ok else ("registered (disabled)" if ext.get("registered") else "not registered")
-    print(f"  [{'OK' if ext_ok else 'FAIL'}] Extension:   {ext['bundle_id']} ({ext_state})")
+    for ext in report["extensions"].values():
+        ext_ok = bool(ext.get("registered") and ext.get("enabled"))
+        ext_state = "enabled" if ext_ok else ("registered (disabled)" if ext.get("registered") else "not registered")
+        print(f"  [{'OK' if ext_ok else 'FAIL'}] Extension:   {ext['bundle_id']} ({ext_state})")
 
     inbox = report["inbox_dir"]
     inbox_desc = (
@@ -779,6 +791,12 @@ def cmd_unpack(args: argparse.Namespace) -> int:
             args.preview_max_chars if args.preview_max_chars is not None else cfg.preview_max_chars
         )
 
+        legacy_slug = legacy_staging_bot(args.inputs, cfg.legacy_extension_ids)
+        # The old host asks unpack to remove its staging files on success.
+        tdisc = None
+        if legacy_slug:
+            tdisc = discover_targets(cfg)
+            resolve_legacy_bot(legacy_slug, cfg, tdisc)
         summary = unpack_shared_input(
             args.inputs,
             inbox_root=eff_inbox,
@@ -786,10 +804,11 @@ def cmd_unpack(args: argparse.Namespace) -> int:
             max_files=eff_max_files,
             preview_max_chars=eff_preview_chars,
             cleanup_source=args.cleanup_source,
+            target_bot=legacy_slug,
         )
         try:
             disc = discover_bots(cfg)
-            tdisc = discover_targets(cfg)
+            tdisc = tdisc or discover_targets(cfg)
             summary["bots"] = [b.to_dict() for b in disc.bots]
             summary["bots_source"] = disc.source
             summary["default_bot"] = disc.default_bot
@@ -843,6 +862,8 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             orca_bin=Path(args.orca_bin) if args.orca_bin else None,
             notify=not bool(args.no_notify),
         )
+        if result["target_kind"] == "orca":
+            result["bot_label"] = result["orca_bot_name"]
     except Exception as exc:
         if args.json:
             print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
@@ -1056,6 +1077,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Check macOS version, Xcode CLT, Orca CLI, discovered bots, .appex registration, and inbox permissions.",
     )
     p_doc.add_argument("--app-path", default="", help="Override installed .app path to inspect.")
+    p_doc.add_argument("--inbox-root", default="", help="Override inbox directory to inspect.")
     p_doc.add_argument("--orca-bin", default="", help="Override path to orca CLI.")
     p_doc.add_argument("--config", default="", help="Override config.toml path.")
     p_doc.add_argument("--json", action="store_true", help="Emit JSON report.")

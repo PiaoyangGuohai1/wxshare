@@ -185,6 +185,7 @@ class WxshareConfig:
     preview_max_chars: int = DEFAULT_PREVIEW_MAX_CHARS
     zero_popup: bool = DEFAULT_ZERO_POPUP
     max_idle_hours: float = DEFAULT_MAX_IDLE_HOURS
+    legacy_extension_ids: tuple[str, ...] = ()
 
     @property
     def host_bundle_id(self) -> str:
@@ -193,6 +194,10 @@ class WxshareConfig:
     @property
     def extension_bundle_id(self) -> str:
         return f"{self.host_bundle_id}.{DEFAULT_EXTENSION_NAME}"
+
+    @property
+    def legacy_bot_slugs(self) -> tuple[str, ...]:
+        return tuple(ext.rsplit(".", 1)[1] for ext in self.legacy_extension_ids)
 
     @property
     def prefs_path(self) -> Path:
@@ -287,6 +292,18 @@ def load_config(
         or str(toml_data.get("bundle_id_prefix") or DEFAULT_BUNDLE_ID_PREFIX).strip()
     )
     bundle_id_prefix = validate_bundle_id_prefix(raw_prefix)
+
+    legacy_ids = toml_data.get("legacy_extension_ids", [])
+    if not isinstance(legacy_ids, list):
+        raise ConfigError("legacy_extension_ids must be an array of bundle IDs")
+    for item in legacy_ids:
+        if not isinstance(item, str) or not _BUNDLE_ID_PREFIX_RE.fullmatch(item):
+            raise ConfigError("Invalid legacy extension bundle ID")
+        slug = item.rsplit(".", 1)[1]
+        if slug in ("wxshare", "inbox") or slug != slug.lower() or len(slug) > 32:
+            raise ConfigError("Legacy extension IDs must end in lowercase bot slugs")
+    if len(set(legacy_ids)) != len(legacy_ids) or len({item.rsplit(".", 1)[0] for item in legacy_ids}) > 1:
+        raise ConfigError("Legacy extensions must have distinct IDs under one host bundle ID")
 
     raw_app_path = (
         env.get("WXSHARE_APP_INSTALL_PATH", "").strip()
@@ -393,6 +410,7 @@ def load_config(
         inline_targets=tuple(inline_targets_raw),
         auto_discover_orca=auto_discover_orca,
         bundle_id_prefix=bundle_id_prefix,
+        legacy_extension_ids=tuple(legacy_ids),
         app_install_path=app_install_path,
         extension_display_name=raw_disp,
         default_bot=raw_default_bot,

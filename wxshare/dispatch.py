@@ -19,6 +19,7 @@ from wxshare.bots import (
     BotTarget,
     build_clean_orca_env,
     discover_targets,
+    resolve_legacy_bot,
     resolve_target,
 )
 from wxshare.config import (
@@ -1452,7 +1453,12 @@ def dispatch_to_orca(
         bots_root=bots_root,
         runner=runner,
     )
-    if (
+    resolved_dir = inbox_dir.expanduser().resolve()
+    summary = load_or_scan_summary(resolved_dir)
+    if "target_bot" in summary or bot in cfg.legacy_bot_slugs:
+        # The old picker may override the staging hint. Only the explicit key selects a bot.
+        target = resolve_legacy_bot(bot, cfg, discovery)
+    elif (
         (bot or "").strip().lower() == "assistant"
         and discovery.orca_target_count == 0
         and discovery.explicit_target_count == 0
@@ -1461,8 +1467,6 @@ def dispatch_to_orca(
     else:
         target = resolve_target(bot, discovery)
 
-    resolved_dir = inbox_dir.expanduser().resolve()
-    summary = load_or_scan_summary(resolved_dir)
     effective_instruction = resolve_effective_instruction(
         note=note, prompt_template=cfg.prompt_template
     )

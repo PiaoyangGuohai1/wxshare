@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from wxshare.bots import discover_bots, discover_targets
+from wxshare.bots import discover_bots, discover_targets, resolve_legacy_bot
 from wxshare.config import (
     DEFAULT_EXTENSION_NAME,
     ConfigError,
@@ -66,6 +66,7 @@ def collect_doctor_report(
     config: WxshareConfig | None = None,
     app_path: Path | None = None,
     orca_bin: Path | None = None,
+    inbox_root: Path | None = None,
     home: Path | None = None,
     runner: Any = subprocess.run,
 ) -> dict[str, Any]:
@@ -75,6 +76,8 @@ def collect_doctor_report(
 
     eff_app_path = Path(app_path).expanduser() if app_path is not None else cfg.app_install_path
     eff_orca_bin = Path(orca_bin).expanduser() if orca_bin is not None else cfg.orca_bin
+    ext_ids = cfg.legacy_extension_ids or (cfg.extension_bundle_id,)
+    expected_host = ext_ids[0].rsplit(".", 1)[0]
 
     # 1. macOS check
     is_darwin = sys.platform == "darwin"
@@ -112,6 +115,8 @@ def collect_doctor_report(
     try:
         disc = discover_bots(cfg, home=eff_home, orca_bin=eff_orca_bin, runner=runner)
         tdisc = discover_targets(cfg, home=eff_home, orca_bin=eff_orca_bin, runner=runner)
+        for slug in cfg.legacy_bot_slugs:
+            resolve_legacy_bot(slug, cfg, tdisc)
         bots_info = disc.to_dict()
         targets_info = tdisc.to_dict()
         bots_ok = len(tdisc.targets) >= 1
@@ -136,15 +141,19 @@ def collect_doctor_report(
         }
         bots_ok = False
 
-    orca_optional = non_orca_configured
+    orca_optional = non_orca_configured and not cfg.legacy_extension_ids
     orca_effective_ok = orca_ok or orca_optional
 
-    # 5. Installed .app bundle & SendToOrca.appex + codesign
+    # 5. Installed .app bundle, embedded extensions and codesign
     app_exists = eff_app_path.is_dir() and not eff_app_path.is_symlink()
-    appex_path = eff_app_path / "Contents" / "PlugIns" / f"{DEFAULT_EXTENSION_NAME}.appex"
-    appex_exists = appex_path.is_dir()
+    plugins = eff_app_path / "Contents" / "PlugIns"
+    if cfg.legacy_extension_ids:
+        embedded = {read_app_bundle_id(p) for p in plugins.glob("*.appex") if not p.is_symlink()}
+        appex_exists = all(ext_id in embedded for ext_id in ext_ids)
+    else:
+        appex_exists = (plugins / f"{DEFAULT_EXTENSION_NAME}.appex").is_dir()
     installed_bundle_id = read_app_bundle_id(eff_app_path) if app_exists else None
-    bundle_id_ok = installed_bundle_id == cfg.host_bundle_id
+    bundle_id_ok = installed_bundle_id == expected_host
 
     codesign_ok = False
     codesign_detail = "app not installed"
@@ -165,13 +174,7 @@ def collect_doctor_report(
             codesign_detail = str(exc)
 
     # 6. PlugInKit registration
-    ext_id = cfg.extension_bundle_id
-    pk_entry: dict[str, Any] = {
-        "bundle_id": ext_id,
-        "registered": False,
-        "enabled": False,
-        "path": "",
-    }
+    pk_parsed = {}
     if tools_status["pluginkit"]["ok"]:
         try:
             pk_proc = runner(
@@ -183,13 +186,16 @@ def collect_doctor_report(
             )
             if getattr(pk_proc, "returncode", 1) == 0:
                 pk_parsed = parse_pluginkit_output(getattr(pk_proc, "stdout", "") or "")
-                if ext_id in pk_parsed:
-                    pk_entry = pk_parsed[ext_id]
         except Exception:
             pass
+    extensions = {}
+    for ext_id in ext_ids:
+        extensions[ext_id] = pk_parsed.get(ext_id, {
+            "bundle_id": ext_id, "registered": False, "enabled": False, "path": "",
+        })
 
     # 7. Inbox directory & permissions
-    inbox_path = cfg.inbox_dir.expanduser()
+    inbox_path = (inbox_root or cfg.inbox_dir).expanduser()
     inbox_symlink = inbox_path.is_symlink()
     inbox_exists = inbox_path.is_dir() and not inbox_symlink
     inbox_mode_octal: str | None = None
@@ -223,8 +229,8 @@ def collect_doctor_report(
         and appex_exists
         and bundle_id_ok
         and codesign_ok
-        and pk_entry.get("registered")
-        and pk_entry.get("enabled")
+        and all(ext["registered"] and ext["enabled"] for ext in extensions.values())
+        and (not cfg.legacy_extension_ids or wxshare_bin_ok)
         and inbox_ok
     )
 
@@ -268,13 +274,14 @@ def collect_doctor_report(
             "path": str(eff_app_path),
             "installed": app_exists,
             "appex_present": appex_exists,
-            "expected_bundle_id": cfg.host_bundle_id,
+            "expected_bundle_id": expected_host,
             "actual_bundle_id": installed_bundle_id,
             "bundle_id_ok": bundle_id_ok,
             "codesign_ok": codesign_ok,
             "codesign_detail": codesign_detail,
         },
-        "extension": pk_entry,
+        "extension": extensions[ext_ids[0]],
+        "extensions": extensions,
         "inbox_dir": {
             "path": str(inbox_path),
             "exists": inbox_exists,

@@ -17,6 +17,14 @@ auto_discover_orca = true
 # Optional Orca bot roster discovery (`wxclaw` bots.json -> `orca bot list --json` -> `~/.orca/bots/`):
 # bots_file = "~/.config/wxclaw/bots.json"
 
+# Existing hosts with one extension per Orca bot can keep their installed app.
+# Use the full CFBundleIdentifier of each .appex. The final component must match
+# the host's fixed key, the staging filename prefix and an enabled Orca slug.
+# For these sample IDs, configure assistant and work in bots_file or [[targets]].
+# legacy_extension_ids = ["org.example.share.assistant", "org.example.share.work"]
+# Check both registrations with wxshare status --json. Test with synthetic files
+# via unpack --json, then dispatch --inbox-dir <dir> --bot work --new-chat --dry-run --json.
+
 # macOS Host App & single generic Share Extension (`SendToOrca.appex`) settings
 bundle_id_prefix = "io.wxshare"
 app_install_path = "/Applications/OrcaWeChatShare.app"

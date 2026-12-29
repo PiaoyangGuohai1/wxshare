@@ -36,7 +36,7 @@ RESERVED_META_FILES = {
 }
 RESERVED_INTERNAL_DIRS = {"_source"}
 
-_STAGING_PREFIX_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}-[0-9a-fA-F]{4,32}__(.+)$")
+_STAGING_PREFIX_RE = re.compile(r"^([A-Za-z0-9_-]{1,32}?)-[0-9a-fA-F]{4,32}(?:txt)?__(.+)$")
 _DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
 _BUNDLE_PREFIX_RE = re.compile(r"^[a-z0-9_]{1,32}$")
 _DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -93,12 +93,34 @@ def format_human_size(num_bytes: int) -> str:
     return f"{num_bytes} B"
 
 
+def legacy_staging_bot(inputs: Sequence[str], extension_ids: Sequence[str]) -> str | None:
+    """Use only the outer staging names and exact sandbox IDs, never payload content."""
+    hints: set[str | None] = set()
+    for raw in inputs:
+        path = Path(raw)
+        match = _STAGING_PREFIX_RE.match(path.name)
+        slug = match[1].lower() if match else None
+        if path.parent.match("Library/Containers/*/Data/tmp"):
+            container = path.parents[2].name
+            if container in extension_ids:
+                container_slug = container.rsplit(".", 1)[1]
+                if slug and slug != container_slug:
+                    raise ValueError("Staging filename and Share Extension container disagree")
+                slug = container_slug
+            elif slug and slug != "wxshare" and (extension_ids or container.endswith("." + slug)):
+                raise ValueError("Unrecognized legacy Share Extension container")
+        hints.add(slug if extension_ids and slug != "wxshare" else None)
+    if len(hints) > 1:
+        raise ValueError("Conflicting Share Extension targets")
+    return next(iter(hints), None)
+
+
 def strip_staging_prefix(filename: str) -> str:
     """Remove `.appex` staging prefix (`wxshare-<id>__<name>`) and sanitize basename."""
     base = filename.replace("\\", "/").split("/")[-1].replace("\x00", "").strip()
     m = _STAGING_PREFIX_RE.match(base)
-    if m and m.group(1).strip():
-        base = m.group(1).strip()
+    if m and m[2].strip():
+        base = m[2].strip()
     if not base or base in {".", ".."}:
         return "shared_item"
     return base
@@ -524,6 +546,7 @@ def scan_inbox_dir(
     inbox_dir: Path,
     *,
     source_hint: str = "",
+    target_bot: str | None = None,
     preview_max_chars: int = DEFAULT_PREVIEW_MAX_CHARS,
 ) -> dict[str, Any]:
     """Scan an unpacked `inbox_dir` deterministically and persist `_summary.json`."""
@@ -688,6 +711,8 @@ def scan_inbox_dir(
         "transcript_truncated": truncated,
     }
 
+    if target_bot:
+        summary["target_bot"] = target_bot
     summary_path = resolved_dir / "_summary.json"
     _write_bytes_0600(
         summary_path,
@@ -704,6 +729,7 @@ def unpack_shared_input(
     max_files: int = DEFAULT_MAX_FILES,
     preview_max_chars: int = DEFAULT_PREVIEW_MAX_CHARS,
     cleanup_source: bool = False,
+    target_bot: str | None = None,
     bundle_prefix: str = "mac_share",
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -768,6 +794,7 @@ def unpack_shared_input(
         summary = scan_inbox_dir(
             inbox_dir,
             source_hint=resolved_inputs[0].name,
+            target_bot=target_bot,
             preview_max_chars=preview_max_chars,
         )
     except Exception:

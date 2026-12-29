@@ -750,6 +750,18 @@ def discover_targets(
     )
 
 
+def resolve_legacy_bot(slug: str, cfg: WxshareConfig, discovery: TargetDiscoveryResult) -> BotTarget:
+    """Old hosts send fixed keys. Never interpret a key as an alias, command or fallback."""
+    configured = discovery.targets
+    if discovery.orca_source not in ("inline_config", "bots_file", "wxclaw_auto"):
+        configured = configured[:discovery.explicit_target_count]
+    if slug in cfg.legacy_bot_slugs:
+        for target in configured:
+            if target.kind == "orca" and target.slug == slug:
+                return target
+    raise ConfigError("Legacy share requires a matching extension ID and enabled Orca bot slug")
+
+
 def resolve_target(
     target_token: str | None,
     discovery: TargetDiscoveryResult,
